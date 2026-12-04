@@ -1,0 +1,6 @@
+P3
+# A 3x2 test image: red, green, blue / yellow, white, black
+3 2
+255
+255 0 0     0 255 0     0 0 255
+255 255 0   255 255 255 0 0 0
