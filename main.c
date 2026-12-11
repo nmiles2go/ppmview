@@ -2,6 +2,7 @@
 #include <ctype.h>
 #include <limits.h> 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +18,9 @@ typedef struct {
 static int next_token(FILE *f, char *buf, size_t bufsize);
 static int read_header(FILE *f, Image *image);
 static int read_pixels(FILE *f, Image *image);
+static void put_u32(FILE *f, uint32_t value);
+static void put_u16(FILE *f, uint16_t value);
+
 
 int main(int argc, char **argv)
 {
@@ -148,7 +152,83 @@ static int read_header(FILE *f, Image *image)
     return 1;   /* header is OK */
 }
 
+/* Allocates image->pixels. The CALLER (main) frees it, on success and on failure. */
 static int read_pixels(FILE *f, Image *image)
 {
-    if(parse_int())
+    char tok[64];
+
+    /* 1. make room: 3 bytes (R, G, B) per pixel */
+    size_t count = (size_t)image->width * image->height * 3;
+    image->pixels = malloc(count);
+
+    if (!image->pixels) 
+    {
+        fprintf(stderr, "error: not enough memory for %dx%d image\n", image->width, image->height);
+        return 0;
+    }
+
+    /* 2. read one colour value per loop pass */
+    static const char *colour_names[3] = { "red", "green", "blue" };
+
+    for (size_t i = 0; i < count; i++) 
+    {
+        int value;
+
+        /* where are we? used only to make error messages helpful */
+        size_t pixel = i / 3;                                  /* which pixel, counting from 0 */
+        int x = (int)(pixel % (size_t)image->width);           /* column */
+        int y = (int)(pixel / (size_t)image->width);           /* row    */
+        const char *colour = colour_names[i % 3];              /* red, green or blue */
+
+        /* 2a. get the next token; the file must not end early */
+        if (!next_token(f, tok, sizeof tok)) 
+        {
+            fprintf(stderr, "error: file ended early at pixel (%d, %d), %s value: "
+                            "expected %zu values, found %zu\n", x, y, colour, count, i);
+            return 0;
+        }
+
+        /* 2b. text -> number */
+        if (!parse_int(tok, &value)) 
+        {
+            fprintf(stderr, "error: pixel (%d, %d), %s value \"%s\" is not a number\n",
+                    x, y, colour, tok);
+            return 0;
+        }
+
+        /* 2c. range check (parse_int never gives negatives, so only the top is checked) */
+        if (value > image->maxval) 
+        {
+            fprintf(stderr, "error: pixel (%d, %d), %s value %d is out of range (0..%d)\n",
+                    x, y, colour, value, image->maxval);
+            return 0;
+        }
+
+        /* 2d. scale 0..maxval -> 0..255 (rounded), 2e. store */
+        image->pixels[i] = (unsigned char)((value * 255 + image->maxval / 2) / image->maxval);
+    }
+    return 1;
+}
+
+static void put_u32(FILE *f, uint32_t value)
+{
+    fputc(value % 256, f);   /* write the lowest byte       */
+    value = value / 256;     /* slide right: drop that byte */
+
+    fputc(value % 256, f);   /* write the (new) lowest byte */
+    value = value / 256;     /* slide right again           */
+
+    fputc(value % 256, f);
+    value = value / 256;
+
+    fputc(value % 256, f);   /* last byte                   */
+}
+
+static void put_u16(FILE *f, uint16_t value)
+{
+    fputc(value % 256, f);   /* write the lowest byte       */
+    value = value / 256;     /* slide right: drop that byte */
+
+    fputc(value % 256, f);   /* write the (new) lowest byte */
+    
 }
